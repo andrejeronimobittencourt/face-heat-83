@@ -30,8 +30,6 @@ Heatmap-based **78 facial landmark** detection with a stacked hourglass network 
 
 ## Install
 
-Requires **Linux or WSL** for GPU (CUDA libraries installed via pip). Native Windows Python is CPU-only for recent TensorFlow.
-
 ```bash
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
