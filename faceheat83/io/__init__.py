@@ -1,6 +1,6 @@
 """Image I/O helpers."""
 
-from faceheat78.io.images import (
+from faceheat83.io.images import (
   canvas_to_original,
   load_original_and_stretched,
   load_stretched_rgb,

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Predict 78 facial keypoints on a single image."""
+"""Predict the 83 facial keypoints on a single image."""
 
 import argparse
 from pathlib import Path
 
-from faceheat78.config import Paths
-from faceheat78.inference.pipeline import run_infer_cli
+from faceheat83.config import Paths
+from faceheat83.inference.pipeline import run_infer_cli
+
 
 def parse_args():
   paths = Paths()
@@ -14,9 +15,10 @@ def parse_args():
   parser.add_argument(
     '--model',
     default=str(paths.stacked_hourglass),
-    help=f'Path to a trained .keras model (default: {paths.stacked_hourglass}).',
+    help=f'Path to a trained .pt checkpoint (default: {paths.stacked_hourglass}).',
   )
   parser.add_argument('--output', help='Optional path to save the plot.')
+  parser.add_argument('--device', default='auto', choices=['auto', 'cuda', 'cpu'])
   return parser.parse_args()
 
 
@@ -30,7 +32,7 @@ def main():
   if not image_path.is_file():
     raise FileNotFoundError(f'Image file not found: {image_path}')
 
-  run_infer_cli(image_path, model_path, args.output)
+  run_infer_cli(image_path, model_path, args.output, args.device)
 
 
 if __name__ == '__main__':

@@ -4,7 +4,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import zoom
 
-from faceheat78.config import INPUT_SIZE
+from faceheat83.config import INPUT_SIZE
+
+PANEL_HEIGHT_IN = 4.6
+TITLE_HEIGHT_IN = 0.4
+PANEL_GAP_IN = 0.06
+FIGURE_DPI = 120
 
 
 def upsample_heatmaps(heatmaps: np.ndarray, target_size=INPUT_SIZE) -> np.ndarray:
@@ -30,8 +35,22 @@ def render_landmarks_and_heatmaps(
   keypoints_px: np.ndarray,
   heatmap_overlay: np.ndarray,
 ):
-  """Side-by-side landmarks and heatmap overlay figure."""
-  fig, axes = plt.subplots(1, 2, figsize=(10, 5), dpi=120)
+  """Side-by-side landmarks and heatmap overlay figure.
+
+  The figure is sized from the image aspect ratio so both panels sit next to
+  each other separated by a thin gap, whatever the image shape.
+  """
+  height_px, width_px = image.shape[:2]
+  panel_width_in = PANEL_HEIGHT_IN * width_px / height_px
+  fig_width_in = 2 * panel_width_in + PANEL_GAP_IN
+  fig_height_in = PANEL_HEIGHT_IN + TITLE_HEIGHT_IN
+  fig = plt.figure(figsize=(fig_width_in, fig_height_in), dpi=FIGURE_DPI)
+  panel_width = panel_width_in / fig_width_in
+  panel_height = PANEL_HEIGHT_IN / fig_height_in
+  axes = [
+    fig.add_axes([0.0, 0.0, panel_width, panel_height]),
+    fig.add_axes([1.0 - panel_width, 0.0, panel_width, panel_height]),
+  ]
 
   axes[0].imshow(image)
   axes[0].scatter(
@@ -49,6 +68,4 @@ def render_landmarks_and_heatmaps(
   axes[1].imshow(heatmap_overlay, cmap='jet', alpha=0.5)
   axes[1].set_title('Heatmaps', fontsize=13, pad=8)
   axes[1].axis('off')
-
-  fig.subplots_adjust(wspace=0.04, left=0.02, right=0.98, top=0.92, bottom=0.02)
   return fig

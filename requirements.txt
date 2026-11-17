@@ -1,7 +1,6 @@
-tensorflow[and-cuda]>=2.18.0
+torch>=2.4.0
 numpy>=1.26.0
-pandas>=2.2.0
 pillow>=11.0.0
-scikit-learn>=1.6.0
-matplotlib>=3.9.0
 scipy>=1.13.0
+matplotlib>=3.9.0
+tqdm>=4.66.0

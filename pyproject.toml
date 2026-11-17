@@ -3,21 +3,20 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "faceheat78"
-version = "0.1.0"
-description = "78-point facial landmark detection with stacked hourglass heatmaps"
+name = "faceheat83"
+version = "0.2.0"
+description = "83-point facial landmark detection with stacked hourglass heatmaps (PyTorch)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "matplotlib",
   "numpy",
-  "pandas",
   "Pillow",
-  "scikit-learn",
   "scipy",
-  "tensorflow[and-cuda]>=2.18.0",
+  "torch>=2.4",
+  "tqdm",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["faceheat78*"]
+include = ["faceheat83*"]

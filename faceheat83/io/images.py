@@ -1,11 +1,16 @@
-"""Image loading and keypoint coordinate scaling."""
+"""Image loading and keypoint coordinate scaling.
+
+Normalized coordinates are ``pixel / size`` with pixel centres on integers, so
+the canvas pixel is ``x * size`` and stretching between resolutions maps pixel
+centres: ``p_out = (p_in + 0.5) * out / in - 0.5``.
+"""
 
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from faceheat78.config import INPUT_SIZE
+from faceheat83.config import INPUT_SIZE
 
 
 def load_stretched_rgb(image_path: str | Path, size=INPUT_SIZE) -> np.ndarray:
@@ -42,9 +47,9 @@ def canvas_to_original(
   orig_height: int,
   canvas_size=INPUT_SIZE,
 ) -> np.ndarray:
-  """Map canvas pixel keypoints back to original image coordinates."""
+  """Map canvas pixel keypoints back to original image pixels (pixel-centre exact)."""
   scale = np.array(
     [orig_width / canvas_size[0], orig_height / canvas_size[1]],
     dtype=np.float32,
   )
-  return keypoints_canvas * scale
+  return (keypoints_canvas + 0.5) * scale - 0.5
