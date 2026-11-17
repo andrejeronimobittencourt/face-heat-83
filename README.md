@@ -1,6 +1,6 @@
 # FaceHeat83
 
-Heatmap-based **83-point facial landmark** detection with a stacked hourglass network (PyTorch).
+Heatmap-based **83-point facial landmark** detection with a stacked hourglass network.
 
 ![Inference example](assets/demo.png)
 
