@@ -10,11 +10,6 @@ def generate_gaussian_heatmap(
   output_size: tuple[int, int] = HEATMAP_SIZE,
   sigma: float = 2.0,
 ) -> np.ndarray:
-  """Peak-normalized 2D Gaussian for one keypoint.
-
-  ``center`` is normalized (0-1) and encoded at heatmap coordinate
-  ``center * (size - 1)``; ``faceheat83.decode.decode_heatmaps`` inverts this.
-  """
   xs = np.linspace(0, output_size[1] - 1, output_size[1], dtype=np.float32)
   ys = np.linspace(0, output_size[0] - 1, output_size[0], dtype=np.float32)
   xx, yy = np.meshgrid(xs, ys)

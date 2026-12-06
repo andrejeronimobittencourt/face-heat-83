@@ -27,8 +27,10 @@ class Paths:
   data_dir: Path = Path('data')
   csv: Path = Path('data') / 'keypoints.csv'
   image_dir: Path = Path('data') / 'images'
+  depth_maps_dir: Path = Path('data') / 'depth_maps'
   stacked_hourglass: Path = Path('models') / 'stacked_hourglass.pt'
   hourglass_student: Path = Path('models') / 'hourglass_student.pt'
+  stacked_hourglass_depth: Path = Path('models') / 'stacked_hourglass_depth.pt'
 
 
 @dataclass(frozen=True)
@@ -56,12 +58,6 @@ class TrainingConfig:
 
 @dataclass(frozen=True)
 class DecodeParams:
-  """Heatmap decode settings.
-
-  ``sigma`` must match the Gaussian the model was trained with (stored in the
-  checkpoint); ``min_peak`` is the heatmap peak below which a point is reported
-  as missing (NaN).
-  """
 
   sigma: float = 2.0
   min_peak: float = 1e-6

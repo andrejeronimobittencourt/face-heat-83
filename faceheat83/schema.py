@@ -1,33 +1,4 @@
-"""83-point facial landmark schema: channel order, names, regions, mirror pairs.
-
-"Right" / "left" are the subject's sides, so the subject's right eye appears on
-the image-left in a non-mirrored photo. Left-side groups list their points in
-mirror order of the right-side groups, so a horizontal flip maps the ``i``-th
-point of a right group onto the ``i``-th point of the matching left group.
-
-====== ==================== ===================================================
-Index  Region               Points
-====== ==================== ===================================================
-0-32   ``contour``          Face contour. 0 = chin centre, 1-16 run up the
-                            image-left jaw, 17-32 up the image-right jaw
-                            (1 ↔ 17, …, 16 ↔ 32 are mirror pairs).
-33-41  ``brow_right``       Right eyebrow contour (9).
-42-50  ``brow_left``        Left eyebrow contour (9), mirror order of 33-41.
-51-58  ``eye_right``        Right eye ring: outer corner, upper outer, upper
-                            mid, upper inner, inner corner, lower inner,
-                            lower mid, lower outer.
-59-66  ``eye_left``         Left eye ring, same order as 51-58.
-67-74  ``mouth_inner``      Inner-mouth (aperture) ring, no outer lip line:
-                            right corner, upper right, upper mid, upper left,
-                            left corner, lower left, lower mid, lower right.
-75-80  ``nose``             Bridge top, bridge mid, tip, base (subnasale),
-                            right alar, left alar.
-81-82  ``iris``             Right, left iris centre.
-====== ==================== ===================================================
-
-Run ``python describe_schema.py`` to print the table, or
-``python describe_schema.py --json schema.json`` to export it.
-"""
+"""83-point landmark order."""
 
 from __future__ import annotations
 
@@ -77,8 +48,6 @@ POINT_NAMES: tuple[str, ...] = (
 IRIS_RIGHT = 81
 IRIS_LEFT = 82
 
-# Upper / lower eyelid points, paired top-to-bottom (outer, mid, inner); useful
-# for eye-openness / blink measures.
 RIGHT_EYE_UPPER_LID: tuple[int, ...] = (52, 53, 54)
 RIGHT_EYE_LOWER_LID: tuple[int, ...] = (58, 57, 56)
 LEFT_EYE_UPPER_LID: tuple[int, ...] = (60, 61, 62)
@@ -147,13 +116,17 @@ def xy_column_names(num_keypoints: int = NUM_KEYPOINTS) -> list[str]:
   return columns
 
 
-def mirror_normalized_x(x: np.ndarray | float, image_width: int) -> np.ndarray | float:
-  """Normalized x after a horizontal image mirror.
+def xyz_column_names(num_keypoints: int = NUM_KEYPOINTS) -> list[str]:
+  """CSV columns ``x_000, y_000, z_000, …``."""
+  columns: list[str] = []
+  for index in range(num_keypoints):
+    columns.append(f'x_{index:03d}')
+    columns.append(f'y_{index:03d}')
+    columns.append(f'z_{index:03d}')
+  return columns
 
-  Coordinates are ``pixel / width`` with pixel centres on integers, and a mirror
-  maps pixel ``i`` to ``width - 1 - i``, so ``x`` becomes ``(width - 1) / width - x``.
-  ``1 - x`` would be off by one pixel.
-  """
+
+def mirror_normalized_x(x: np.ndarray | float, image_width: int) -> np.ndarray | float:
   return (image_width - 1) / image_width - x
 
 
@@ -162,21 +135,6 @@ def validate_flip_map(
   image_width: int,
   max_residual: float = 0.01,
 ) -> float:
-  """Check the mirror pairs against a dataset; return the worst residual.
-
-  Compares each channel's median position with its mirrored partner's median.
-  On roughly centred face crops they coincide; a large residual means the CSV
-  channel order does not follow this schema, and flip augmentation would teach
-  the model swapped points.
-
-  Args:
-    points: ``(N, NUM_KEYPOINTS, 2)`` normalized labels (NaN = missing).
-    image_width: Pixel width the labels are normalized by.
-    max_residual: Largest allowed residual, in normalized units.
-
-  Raises:
-    ValueError: If any channel exceeds ``max_residual``.
-  """
   median = np.nanmedian(points, axis=0)
   mirrored = median.copy()
   mirrored[:, 0] = mirror_normalized_x(mirrored[:, 0], image_width)

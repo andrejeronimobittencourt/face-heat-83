@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train the stacked hourglass teacher (resumes automatically)."""
+"""Train the stacked hourglass."""
 
 import argparse
 from pathlib import Path
@@ -31,13 +31,28 @@ def parse_args():
   parser = argparse.ArgumentParser(description='Train the stacked hourglass teacher.')
   parser.add_argument('--csv', default=str(paths.csv), help='Path to keypoints CSV.')
   parser.add_argument('--image-dir', default=str(paths.image_dir), help='Training image directory.')
-  parser.add_argument('--output', default=str(paths.stacked_hourglass), help='Model save path.')
+  parser.add_argument(
+    '--output',
+    default=None,
+    help='Model save path (default: stacked_hourglass.pt, or '
+    'stacked_hourglass_depth.pt with --depth).',
+  )
   parser.add_argument('--epochs', type=int, default=cfg.epochs)
   parser.add_argument('--batch-size', type=int, default=cfg.batch_size)
   parser.add_argument('--validation-split', type=float, default=cfg.validation_split)
   parser.add_argument('--filters', type=int, default=DEFAULT_FILTERS, help='Hourglass width.')
   parser.add_argument('--stacks', type=int, default=cfg.teacher_stacks)
   parser.add_argument('--sigma', type=float, default=cfg.sigma, help='Heatmap Gaussian sigma (cells).')
+  parser.add_argument(
+    '--depth',
+    action='store_true',
+    help='Train a dense depth map from data/depth_maps/*.npy.',
+  )
+  parser.add_argument(
+    '--depth-maps',
+    default=None,
+    help='Dense depth maps directory (default: data/depth_maps).',
+  )
   parser.add_argument('--lr', type=float, default=cfg.learning_rate)
   parser.add_argument('--min-lr', type=float, default=cfg.min_learning_rate)
   parser.add_argument(
@@ -76,11 +91,31 @@ def parse_args():
 
 def main():
   args = parse_args()
+  paths = Paths()
+  if args.output is None:
+    args.output = (
+      str(paths.stacked_hourglass_depth) if args.depth else str(paths.stacked_hourglass)
+    )
   output_path = Path(args.output)
   device = resolve_device(args.device)
   seed_everything(args.seed)
 
-  records = load_keypoint_csv(args.csv, min_points=args.min_points)
+  records = load_keypoint_csv(
+    args.csv,
+    min_points=args.min_points,
+  )
+  depth_maps_dir = Path(args.depth_maps) if args.depth_maps else paths.depth_maps_dir
+  if args.depth:
+    from faceheat83.data.csv_format import depth_map_path
+
+    before = len(records)
+    records = [
+      record for record in records
+      if depth_map_path(depth_maps_dir, record.image).is_file()
+    ]
+    print(f'Depth maps: {len(records)}/{before} rows have {depth_maps_dir}/<stem>.npy')
+    if not records:
+      raise SystemExit(f'No depth maps under {depth_maps_dir}')
   flip = not args.no_aug and not args.no_flip
   if flip:
     check_flip_map(records, args.flip_tolerance)
@@ -97,9 +132,16 @@ def main():
     flip=flip,
     seed=args.seed,
     device=device,
+    with_depth=args.depth,
+    depth_maps_dir=depth_maps_dir if args.depth else None,
   )
 
-  model = build_hourglass(NUM_KEYPOINTS, args.stacks, args.filters).to(device)
+  model = build_hourglass(
+    NUM_KEYPOINTS,
+    args.stacks,
+    args.filters,
+    with_depth=args.depth,
+  ).to(device)
   optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
   scheduler = build_scheduler(
     optimizer,
@@ -116,6 +158,7 @@ def main():
     filters=args.filters,
     sigma=args.sigma,
     lr_schedule=args.lr_schedule,
+    with_depth=args.depth,
   )
 
   start_epoch, best_val_loss = 1, float('inf')
@@ -132,14 +175,24 @@ def main():
   params = sum(p.numel() for p in model.parameters())
   print(
     f'filters={args.filters} stacks={args.stacks} params={params:,} '
-    f'K={NUM_KEYPOINTS} amp={use_amp} batch={args.batch_size} '
+    f'K={NUM_KEYPOINTS} depth={args.depth} amp={use_amp} batch={args.batch_size} '
     f'lr={args.lr:.0e}→{args.min_lr:.0e} ({args.lr_schedule})'
   )
 
   criterion = torch.nn.MSELoss()
 
   def loss_fn(images, targets):
-    return criterion(model(images), targets)
+    output = model(images)
+    if not args.depth:
+      return criterion(output, targets)
+    heatmaps, depth_maps = targets
+    heat_pred, depth_pred = output
+    heat_loss = criterion(heat_pred, heatmaps)
+    known = torch.isfinite(depth_maps)
+    depth_target = torch.where(known, depth_maps, torch.zeros_like(depth_maps))
+    squared = (depth_pred.float() - depth_target) ** 2
+    depth_loss = (squared * known).sum() / known.sum().clamp_min(1e-6)
+    return heat_loss + depth_loss
 
   fit(
     module=model,

@@ -1,4 +1,4 @@
-"""Knowledge distillation: train a student hourglass against labels and a frozen teacher."""
+"""Student hourglass trained against labels and a frozen teacher."""
 
 from __future__ import annotations
 
@@ -8,12 +8,6 @@ from torch import nn
 
 
 class Distiller(nn.Module):
-  """Student + frozen teacher with a blended heatmap loss.
-
-  ``loss = alpha * MSE(student, labels) + (1 - alpha) * MSE(student, teacher)``.
-  ``alpha = 1`` trains on labels only (student warm-up). Only the student has
-  trainable parameters; the teacher always runs in eval mode without gradients.
-  """
 
   def __init__(self, student: nn.Module, teacher: nn.Module, alpha: float = 0.5) -> None:
     super().__init__()

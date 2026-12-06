@@ -1,12 +1,4 @@
-"""Stacked hourglass: ``(B, 3, 224, 224)`` RGB → ``(B, K, 56, 56)`` heatmaps.
-
-~0.59M parameters at 83 keypoints: 64-channel basic 3×3 residual blocks, 2 pooling
-levels per stack, ``same`` padding, BatchNorm(eps 1e-3, momentum 0.01),
-Glorot-uniform init.
-
-Only the final stack's heatmaps are returned (and supervised);
-``return_all_stacks=True`` exposes every stack for intermediate supervision.
-"""
+"""Stacked hourglass."""
 
 from __future__ import annotations
 
@@ -97,13 +89,21 @@ class HeatmapHead(nn.Module):
     return self.out(self.bn(F.relu(self.conv(x))))
 
 
-class StackedHourglass(nn.Module):
-  """Stacked hourglass landmark network.
+class DepthMapHead(nn.Module):
+  """Conv1×1 → ReLU → Conv1×1: depth map on the heatmap grid."""
 
-  Stem: 7×7/2 conv (``stem_filters``) → residual → 3×3/2 conv (``filters``) →
-  residual. Each stack: hourglass → heatmap head. Between stacks the next input
-  is ``conv1×1(hourglass features) + conv1×1(heatmaps)``.
-  """
+  def __init__(self, filters: int) -> None:
+    super().__init__()
+    self.hidden = nn.Conv2d(filters, filters, 1)
+    self.out = nn.Conv2d(filters, 1, 1)
+    nn.init.zeros_(self.out.weight)
+    nn.init.zeros_(self.out.bias)
+
+  def forward(self, features: torch.Tensor) -> torch.Tensor:
+    return self.out(F.relu(self.hidden(features)))
+
+
+class StackedHourglass(nn.Module):
 
   def __init__(
     self,
@@ -112,11 +112,13 @@ class StackedHourglass(nn.Module):
     filters: int = DEFAULT_FILTERS,
     stem_filters: int = 32,
     depth: int = 2,
+    with_depth: bool = False,
   ) -> None:
     super().__init__()
     self.num_keypoints = int(num_keypoints)
     self.stacks = int(stacks)
     self.filters = int(filters)
+    self.with_depth = bool(with_depth)
     self.stem = nn.Sequential(
       Conv2dSame(3, stem_filters, 7, stride=2),
       batch_norm(stem_filters),
@@ -139,7 +141,11 @@ class StackedHourglass(nn.Module):
     self.mergeHeatmaps = nn.ModuleList(
       [Conv2dSame(num_keypoints, filters, 1) for _ in range(stacks - 1)],
     )
+    self.depth_head = DepthMapHead(filters) if self.with_depth else None
     self._init_weights()
+    if self.depth_head is not None:
+      nn.init.zeros_(self.depth_head.out.weight)
+      nn.init.zeros_(self.depth_head.out.bias)
 
   def _init_weights(self) -> None:
     """Glorot-uniform kernels, zero biases."""
@@ -152,30 +158,40 @@ class StackedHourglass(nn.Module):
     self,
     x: torch.Tensor,
     return_all_stacks: bool = False,
-  ) -> torch.Tensor | list[torch.Tensor]:
-    """``(B, 3, H, W)`` RGB in ``[0, 1]`` → ``(B, K, H/4, W/4)`` heatmaps."""
+  ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, torch.Tensor]:
     current = self.stem(x)
     outputs: list[torch.Tensor] = []
+    features = current
     for stack in range(self.stacks):
       features = self.hourglasses[stack](current)
       heatmaps = self.heads[stack](features)
       outputs.append(heatmaps)
       if stack < self.stacks - 1:
         current = self.mergeFeatures[stack](features) + self.mergeHeatmaps[stack](heatmaps)
-    return outputs if return_all_stacks else outputs[-1]
+    heatmaps_out: torch.Tensor | list[torch.Tensor] = (
+      outputs if return_all_stacks else outputs[-1]
+    )
+    if self.depth_head is None:
+      return heatmaps_out
+    depth_map = self.depth_head(features.detach())
+    if return_all_stacks:
+      return heatmaps_out, depth_map
+    assert isinstance(heatmaps_out, torch.Tensor)
+    return heatmaps_out, depth_map
 
 
 def build_hourglass(
   num_keypoints: int = NUM_KEYPOINTS,
   stacks: int = 2,
   filters: int | None = None,
+  with_depth: bool = False,
 ) -> nn.Module:
-  """Construct the stacked hourglass. ``filters=None`` uses ``DEFAULT_FILTERS``.
-
-  Raises:
-    ValueError: ``stacks < 1``.
-  """
   if stacks < 1:
     raise ValueError(f'stacks must be >= 1, got {stacks}')
   width = DEFAULT_FILTERS if filters is None else int(filters)
-  return StackedHourglass(num_keypoints=num_keypoints, stacks=stacks, filters=width)
+  return StackedHourglass(
+    num_keypoints=num_keypoints,
+    stacks=stacks,
+    filters=width,
+    with_depth=with_depth,
+  )

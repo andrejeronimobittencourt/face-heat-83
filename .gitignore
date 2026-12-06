@@ -13,6 +13,8 @@ models/*
 data/keypoints.csv
 data/images/*
 !data/images/.gitkeep
+data/depth_maps/*
+!data/depth_maps/.gitkeep
 
 # OS / editor
 .DS_Store

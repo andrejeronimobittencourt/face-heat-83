@@ -20,7 +20,6 @@ from faceheat83.decode.heatmaps import decode_heatmaps
 from faceheat83.schema import validate_flip_map
 from faceheat83.training.checkpoints import last_checkpoint_path, save_checkpoint
 
-# Pull the running loss to the host every N batches (avoids a CUDA sync per step).
 LOG_EVERY = 50
 LR_SCHEDULES: tuple[str, ...] = ('cosine', 'plateau')
 
@@ -96,6 +95,8 @@ def build_loaders(
   flip: bool,
   seed: int,
   device: torch.device,
+  with_depth: bool = False,
+  depth_maps_dir: Path | None = None,
 ) -> tuple[DataLoader, DataLoader]:
   """Augmented, shuffled train loader + deterministic validation loader."""
   train_ds = KeypointHeatmapDataset(
@@ -105,8 +106,18 @@ def build_loaders(
     augment=augment,
     flip=flip,
     seed=seed,
+    with_depth=with_depth,
+    depth_maps_dir=depth_maps_dir,
   )
-  val_ds = KeypointHeatmapDataset(val_records, image_dir, sigma, augment=False, seed=seed + 1)
+  val_ds = KeypointHeatmapDataset(
+    val_records,
+    image_dir,
+    sigma,
+    augment=False,
+    seed=seed + 1,
+    with_depth=with_depth,
+    depth_maps_dir=depth_maps_dir,
+  )
   common = {
     'batch_size': batch_size,
     'num_workers': workers,
@@ -173,9 +184,14 @@ def run_epoch(
   window_steps = 0
   bar = tqdm(loader, desc=desc, leave=False, unit='batch', dynamic_ncols=True)
   with torch.set_grad_enabled(training):
-    for step, (images, targets) in enumerate(bar, start=1):
-      images = images.to(device, non_blocking=True)
-      targets = targets.to(device, non_blocking=True)
+    for step, batch in enumerate(bar, start=1):
+      images = batch[0].to(device, non_blocking=True)
+      if len(batch) == 2:
+        targets: torch.Tensor | tuple[torch.Tensor, ...] = batch[1].to(
+          device, non_blocking=True,
+        )
+      else:
+        targets = tuple(part.to(device, non_blocking=True) for part in batch[1:])
       with torch.autocast(device.type, enabled=use_amp):
         loss = loss_fn(images, targets)
       if training:
@@ -212,18 +228,15 @@ def evaluate_point_error(
   device: torch.device,
   sigma: float,
 ) -> PointError:
-  """Mean point error over every labeled point in ``loader``.
-
-  Both labels and predictions go through the sub-pixel decoder (target heatmaps
-  decode back to the label within ~0.03 px at 224). ``nme`` is normalized by the
-  image diagonal; ``mean_px`` is in input pixels.
-  """
   model.eval()
   params = DecodeParams(sigma=sigma)
   distances: list[np.ndarray] = []
-  for images, targets in loader:
-    predictions = model(images.to(device, non_blocking=True)).float().cpu().numpy()
-    targets_np = targets.numpy()
+  for batch in loader:
+    images = batch[0].to(device, non_blocking=True)
+    heat_targets = batch[1]
+    output = model(images)
+    predictions = (output[0] if isinstance(output, tuple) else output).float().cpu().numpy()
+    targets_np = heat_targets.numpy()
     for sample in range(predictions.shape[0]):
       truth, _ = decode_heatmaps(targets_np[sample], params)
       guess, _ = decode_heatmaps(predictions[sample], params)
@@ -267,12 +280,6 @@ def fit(
   extra_state: dict[str, object] | None = None,
   label: str = 'train',
 ) -> FitResult:
-  """Train ``module`` for ``start_epoch..epochs``; checkpoint ``weights``.
-
-  ``module`` is what runs (the model, or a ``Distiller``); ``weights`` is what
-  gets saved (the model, or the distiller's student). The best checkpoint is
-  written when validation loss improves; the ``.last`` state every epoch.
-  """
   last_path = last_checkpoint_path(output_path)
   improved = False
   for epoch in range(start_epoch, epochs + 1):

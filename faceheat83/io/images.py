@@ -1,9 +1,4 @@
-"""Image loading and keypoint coordinate scaling.
-
-Normalized coordinates are ``pixel / size`` with pixel centres on integers, so
-the canvas pixel is ``x * size`` and stretching between resolutions maps pixel
-centres: ``p_out = (p_in + 0.5) * out / in - 0.5``.
-"""
+"""Image loading and keypoint coordinate scaling."""
 
 from pathlib import Path
 
@@ -47,7 +42,6 @@ def canvas_to_original(
   orig_height: int,
   canvas_size=INPUT_SIZE,
 ) -> np.ndarray:
-  """Map canvas pixel keypoints back to original image pixels (pixel-centre exact)."""
   scale = np.array(
     [orig_width / canvas_size[0], orig_height / canvas_size[1]],
     dtype=np.float32,

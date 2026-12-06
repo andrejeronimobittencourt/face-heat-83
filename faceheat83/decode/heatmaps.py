@@ -1,10 +1,4 @@
-"""Sub-pixel heatmap decoding (DARK: Zhang et al., CVPR 2020).
-
-Inverse of ``faceheat83.data.generator.generate_gaussian_heatmap``: a keypoint at
-normalized ``x`` is encoded at heatmap coordinate ``x * (W - 1)``, so decoding
-divides by ``W - 1``. Plain argmax would snap every point to the heatmap grid
-(4 px at 224 input with 56×56 heatmaps).
-"""
+"""Heatmap decoding."""
 
 from __future__ import annotations
 
@@ -19,11 +13,6 @@ BLUR_TRUNCATE = 4.0
 
 
 def modulate_heatmaps(heatmaps: np.ndarray, sigma: float) -> np.ndarray:
-  """Smooth each ``(K, H, W)`` channel with the training Gaussian, keeping its peak height.
-
-  Network outputs are not exact Gaussians; matching the target kernel makes the
-  log-heatmap locally quadratic so the Taylor step is well posed.
-  """
   planes = heatmaps.astype(np.float64)
   if sigma <= 0.0:
     return planes
@@ -38,22 +27,6 @@ def decode_heatmaps(
   heatmaps: np.ndarray,
   params: DecodeParams | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-  """Decode one sample's ``(K, H, W)`` heatmaps to normalized ``(K, 2)`` points.
-
-  Integer argmax, then a second-order Taylor step on the log heatmap (exact for
-  a Gaussian peak). Channels whose peak lies within the blur radius of the
-  border skip the modulation, because any padding mode biases the blurred peak
-  there; the 3×3 stencil is shifted inward for peaks on the border itself.
-
-  Args:
-    heatmaps: Network output (or target heatmaps) for one sample.
-    params: Decode settings; ``params.sigma`` must match training.
-
-  Returns:
-    ``(points, confidences)``: points normalized as ``pixel / size`` (NaN where
-    the peak is at or below ``params.min_peak``) and the raw peak height per
-    channel clipped to ``[0, 1]`` (training targets peak at 1).
-  """
   params = params or DecodeParams.inference()
   sigma = float(params.sigma)
   channels, height, width = heatmaps.shape
@@ -94,7 +67,6 @@ def decode_heatmaps(
     + log_maps[index, y - 1, x - 1]
   )
   det = dxx * dyy - dxy**2
-  # Only step where the Hessian is negative definite (a true local maximum).
   valid = (det > LOG_FLOOR) & (dxx < 0.0)
   safe_det = np.where(valid, det, 1.0)
   refined_x = x + np.where(valid, -(dyy * dx - dxy * dy) / safe_det, 0.0)
@@ -111,3 +83,98 @@ def decode_heatmaps(
   points[peak_values <= params.min_peak] = np.nan
   confidences = np.clip(peak_values, 0.0, 1.0).astype(np.float32)
   return points, confidences
+
+
+def _point_cells(points: np.ndarray, height: int, width: int) -> list[tuple[int, int]]:
+  """Grid cell ``(y, x)`` under each finite in-crop normalized point."""
+  cells: list[tuple[int, int]] = []
+  for x_norm, y_norm in np.asarray(points, dtype=np.float64)[:, :2]:
+    if not (np.isfinite(x_norm) and np.isfinite(y_norm)):
+      continue
+    if x_norm < 0.0 or y_norm < 0.0 or x_norm > 1.0 or y_norm > 1.0:
+      continue
+    cells.append((int(round(y_norm * (height - 1))), int(round(x_norm * (width - 1)))))
+  return cells
+
+
+def face_mask(depth: np.ndarray, landmark_points: np.ndarray) -> np.ndarray:
+  values = np.asarray(depth, dtype=np.float32)
+  height, width = values.shape
+  finite = np.isfinite(values)
+  face = np.zeros((height, width), dtype=bool)
+  cells = [(y, x) for y, x in _point_cells(landmark_points, height, width) if finite[y, x]]
+  if not cells:
+    return face
+  under_points = np.array([values[y, x] for y, x in cells], dtype=np.float32)
+  median = float(np.median(under_points))
+  closest = float(np.min(under_points))
+  cap = median + (median - closest)
+  candidate = finite & (values <= cap)
+  stack = [(y, x) for y, x in cells if candidate[y, x]]
+  for y, x in stack:
+    face[y, x] = True
+  while stack:
+    y, x = stack.pop()
+    for next_y, next_x in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+      if next_y < 0 or next_x < 0 or next_y >= height or next_x >= width:
+        continue
+      if face[next_y, next_x] or not candidate[next_y, next_x]:
+        continue
+      face[next_y, next_x] = True
+      stack.append((next_y, next_x))
+  return face
+
+
+def _sample_one_depth_map(
+  depth: np.ndarray,
+  points: np.ndarray,
+  landmark_points: np.ndarray,
+) -> np.ndarray:
+  values = np.asarray(depth, dtype=np.float32)
+  height, width = values.shape
+  out = np.full((len(points),), np.nan, dtype=np.float32)
+  face = face_mask(values, landmark_points)
+  face_y, face_x = np.nonzero(face)
+  if face_x.size == 0:
+    return out
+  for index in range(len(points)):
+    x_norm, y_norm = float(points[index, 0]), float(points[index, 1])
+    if not (np.isfinite(x_norm) and np.isfinite(y_norm)):
+      continue
+    if x_norm < 0.0 or y_norm < 0.0 or x_norm > 1.0 or y_norm > 1.0:
+      continue
+    grid_x = x_norm * (width - 1)
+    grid_y = y_norm * (height - 1)
+    left = min(max(int(np.floor(grid_x)), 0), width - 1)
+    top = min(max(int(np.floor(grid_y)), 0), height - 1)
+    right = min(left + 1, width - 1)
+    bottom = min(top + 1, height - 1)
+    corners_are_face = (
+      right > left
+      and bottom > top
+      and bool(face[top, left] and face[top, right] and face[bottom, left] and face[bottom, right])
+    )
+    if corners_are_face:
+      toward_right = grid_x - left
+      toward_bottom = grid_y - top
+      upper = (1.0 - toward_right) * float(values[top, left]) + toward_right * float(values[top, right])
+      lower = (1.0 - toward_right) * float(values[bottom, left]) + toward_right * float(values[bottom, right])
+      out[index] = np.float32((1.0 - toward_bottom) * upper + toward_bottom * lower)
+      continue
+    distance_squared = (face_x - grid_x) ** 2 + (face_y - grid_y) ** 2
+    nearest = int(np.argmin(distance_squared))
+    out[index] = values[face_y[nearest], face_x[nearest]]
+  return out
+
+
+def sample_map_at_points(maps: np.ndarray, points: np.ndarray) -> np.ndarray:
+  channels, height, width = maps.shape
+  if height < 1 or width < 1 or len(points) == 0:
+    return np.full((len(points),), np.nan, dtype=np.float32)
+  if channels == 1:
+    return _sample_one_depth_map(maps[0], points, points)
+  out = np.full((len(points),), np.nan, dtype=np.float32)
+  for index in range(len(points)):
+    map_index = min(index, channels - 1)
+    out[index] = _sample_one_depth_map(maps[map_index], points[index:index + 1], points)[0]
+  return out

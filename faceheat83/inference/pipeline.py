@@ -1,4 +1,4 @@
-"""Single-image inference pipeline (stretch resize, predict, sub-pixel decode)."""
+"""Single-image inference."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from faceheat83.config import DecodeParams, Paths
-from faceheat83.decode.heatmaps import decode_heatmaps
+from faceheat83.decode.heatmaps import decode_heatmaps, sample_map_at_points
 from faceheat83.io.images import (
   canvas_to_original,
   load_original_and_stretched,
@@ -28,27 +28,26 @@ def predict_on_image(
   image_path: str | Path,
   decode_params: DecodeParams | None = None,
 ) -> dict:
-  """Run inference on one image.
-
-  The image is stretch-resized to the model input (as in training). Returns:
-
-  - ``image``: ``(224, 224, 3)`` model input in ``[0, 1]``
-  - ``heatmaps``: ``(56, 56, K)`` raw heatmaps
-  - ``keypoints_normalized``: ``(K, 2)`` as ``pixel / size`` (NaN = not found)
-  - ``keypoints_canvas``: ``(K, 2)`` pixels on the 224 input
-  - ``keypoints_original``: ``(K, 2)`` pixels on the original image
-  - ``keypoint_confidences``: ``(K,)`` heatmap peak height in ``[0, 1]``
-  - ``heatmap_overlay``: merged heatmaps upsampled to the input size
-  """
   decode_params = decode_params or DecodeParams.inference(sigma=loaded.sigma)
   original, image = load_original_and_stretched(image_path)
   batch = torch.from_numpy(image).permute(2, 0, 1).unsqueeze(0).to(loaded.device)
   with torch.autocast(loaded.device.type, enabled=loaded.device.type == 'cuda'):
     output = loaded.model(batch)
-  heatmaps = output[0].float().cpu().numpy()
+  if isinstance(output, tuple):
+    heat_tensor, depth_tensor = output
+    depth_map = depth_tensor[0].float().cpu().numpy()
+  else:
+    heat_tensor = output
+    depth_map = None
+  heatmaps = heat_tensor[0].float().cpu().numpy()
   keypoints, confidences = decode_heatmaps(heatmaps, decode_params)
   canvas = normalized_to_canvas(keypoints)
   heatmaps_hwk = np.transpose(heatmaps, (1, 2, 0))
+  depths = (
+    sample_map_at_points(depth_map, keypoints)
+    if depth_map is not None
+    else np.full((keypoints.shape[0],), np.nan, dtype=np.float32)
+  )
 
   return {
     'image': image,
@@ -58,6 +57,8 @@ def predict_on_image(
     'keypoints_original': canvas_to_original(canvas, original.shape[1], original.shape[0]),
     'keypoint_confidences': confidences,
     'heatmap_overlay': merged_heatmap(np.clip(heatmaps_hwk, 0.0, None)),
+    'depth_map': None if depth_map is None else depth_map[0],
+    'depths': depths,
   }
 
 

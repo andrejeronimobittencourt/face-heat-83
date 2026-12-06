@@ -35,11 +35,6 @@ def render_landmarks_and_heatmaps(
   keypoints_px: np.ndarray,
   heatmap_overlay: np.ndarray,
 ):
-  """Side-by-side landmarks and heatmap overlay figure.
-
-  The figure is sized from the image aspect ratio so both panels sit next to
-  each other separated by a thin gap, whatever the image shape.
-  """
   height_px, width_px = image.shape[:2]
   panel_width_in = PANEL_HEIGHT_IN * width_px / height_px
   fig_width_in = 2 * panel_width_in + PANEL_GAP_IN

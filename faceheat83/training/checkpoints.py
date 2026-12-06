@@ -1,15 +1,4 @@
-"""Checkpoint format, compatibility checks, resume state and model loading.
-
-Two files per run:
-
-- ``<name>.pt``: best weights by validation loss + metadata (for inference and
-  as a distillation teacher).
-- ``<name>.last.pt``: full training state after every epoch (weights,
-  optimizer, LR scheduler, AMP scaler, epoch, best loss); resumed automatically.
-
-Metadata records everything needed to rebuild and decode the model, so
-inference never has to guess stacks, width, or heatmap sigma.
-"""
+"""Checkpoint save and load."""
 
 from __future__ import annotations
 
@@ -35,6 +24,7 @@ COMPATIBILITY_KEYS = (
   'heatmap_size',
   'sigma',
   'lr_schedule',
+  'with_depth',
 )
 
 
@@ -44,6 +34,7 @@ def checkpoint_meta(
   filters: int,
   sigma: float,
   lr_schedule: str,
+  with_depth: bool = False,
 ) -> dict[str, object]:
   """Metadata stored in every checkpoint of a run."""
   return {
@@ -56,6 +47,7 @@ def checkpoint_meta(
     'heatmap_size': list(HEATMAP_SIZE),
     'sigma': float(sigma),
     'lr_schedule': lr_schedule,
+    'with_depth': bool(with_depth),
   }
 
 
@@ -75,11 +67,13 @@ def assert_compatible(path: Path, checkpoint: dict, meta: dict[str, object]) -> 
   Raises:
     RuntimeError: Lists every mismatching key as ``(found, expected)``.
   """
-  mismatched = {
-    key: (checkpoint.get(key), meta[key])
-    for key in COMPATIBILITY_KEYS
-    if key in meta and _normalized(checkpoint.get(key)) != _normalized(meta[key])
-  }
+  mismatched = {}
+  for key in COMPATIBILITY_KEYS:
+    if key not in meta:
+      continue
+    found = checkpoint.get(key, False) if key == 'with_depth' else checkpoint.get(key)
+    if _normalized(found) != _normalized(meta[key]):
+      mismatched[key] = (found, meta[key])
   if mismatched:
     raise RuntimeError(
       f'{path} is incompatible with this run {mismatched} (found, expected). '
@@ -169,10 +163,12 @@ def load_model(path: str | Path, device: torch.device) -> LoadedModel:
       f'{path} uses schema version {schema_version}; expected {SCHEMA_VERSION}.'
     )
   filters = checkpoint.get('filters')
+  with_depth = bool(checkpoint.get('with_depth', False))
   model = build_hourglass(
     num_keypoints,
     int(checkpoint.get('stacks', 2)),
     None if filters is None else int(filters),
+    with_depth=with_depth,
   ).to(device)
   model.load_state_dict(checkpoint['model'])
   model.eval()

@@ -1,17 +1,4 @@
-"""Keypoint CSV format: parsing, validation and image path resolution.
-
-One row per face image::
-
-  Image,x_000,y_000,x_001,y_001,...,x_082,y_082
-
-- ``Image``: image path. Resolved as given (absolute, or relative to the image
-  directory), then by basename under the image directory.
-- ``x_<i>``, ``y_<i>``: point ``i`` of the 83-point schema (``faceheat83.schema``),
-  normalized as ``pixel / image width`` and ``pixel / image height`` with pixel
-  centres on integers (the centre of the top-left pixel is ``0, 0``).
-- An empty cell (or ``nan``) marks a missing point; it gets no heatmap target.
-- Any other columns are ignored.
-"""
+"""Keypoint CSV and depth-map paths."""
 
 from __future__ import annotations
 
@@ -34,10 +21,11 @@ class KeypointCsvError(ValueError):
 
 @dataclass(frozen=True)
 class KeypointRecord:
-  """One labeled face: image reference + ``(NUM_KEYPOINTS, 2)`` normalized points."""
+  """One labeled face: image reference + xy points."""
 
   image: str
   points: np.ndarray
+  depths: np.ndarray | None = None
 
 
 def validate_header(fieldnames: list[str] | None, csv_path: Path) -> None:
@@ -58,6 +46,12 @@ def validate_header(fieldnames: list[str] | None, csv_path: Path) -> None:
     )
 
 
+def header_has_depth(fieldnames: list[str] | None) -> bool:
+  """True when the CSV includes the full set of ``z_000`` … columns."""
+  present = set(fieldnames or [])
+  return all(f'z_{index:03d}' in present for index in range(NUM_KEYPOINTS))
+
+
 def _parse_value(raw: str | None, csv_path: Path, line: int, column: str) -> float:
   if raw is None or raw.strip() in MISSING_VALUES:
     return math.nan
@@ -72,7 +66,13 @@ def _parse_value(raw: str | None, csv_path: Path, line: int, column: str) -> flo
   return value
 
 
-def parse_row(row: dict[str, str], csv_path: Path, line: int) -> KeypointRecord:
+def parse_row(
+  row: dict[str, str],
+  csv_path: Path,
+  line: int,
+  *,
+  with_depth: bool = False,
+) -> KeypointRecord:
   """Parse one CSV row into a ``KeypointRecord``.
 
   A point is kept only when both coordinates are present; a half-filled pair is
@@ -85,6 +85,7 @@ def parse_row(row: dict[str, str], csv_path: Path, line: int) -> KeypointRecord:
   if not image:
     raise KeypointCsvError(f'{csv_path}:{line}: empty {IMAGE_COLUMN} cell')
   points = np.full((NUM_KEYPOINTS, 2), np.nan, dtype=np.float32)
+  depths = np.full((NUM_KEYPOINTS,), np.nan, dtype=np.float32) if with_depth else None
   for index in range(NUM_KEYPOINTS):
     x_col, y_col = f'x_{index:03d}', f'y_{index:03d}'
     x = _parse_value(row.get(x_col), csv_path, line, x_col)
@@ -94,20 +95,18 @@ def parse_row(row: dict[str, str], csv_path: Path, line: int) -> KeypointRecord:
         f'{csv_path}:{line}: point {index} has only one of {x_col} / {y_col}'
       )
     points[index] = (x, y)
-  return KeypointRecord(image=image, points=points)
+    if depths is not None:
+      depths[index] = _parse_value(row.get(f'z_{index:03d}'), csv_path, line, f'z_{index:03d}')
+  return KeypointRecord(image=image, points=points, depths=depths)
 
 
-def load_keypoint_csv(csv_path: str | Path, min_points: int = 1) -> list[KeypointRecord]:
-  """Load and validate a keypoint CSV.
-
-  Args:
-    csv_path: CSV in the format described in this module.
-    min_points: Rows with fewer present points are skipped (and counted).
-
-  Raises:
-    FileNotFoundError: Missing CSV.
-    KeypointCsvError: Malformed header / values, or no usable rows.
-  """
+def load_keypoint_csv(
+  csv_path: str | Path,
+  min_points: int = 1,
+  *,
+  require_depth: bool = False,
+) -> list[KeypointRecord]:
+  del require_depth
   csv_path = Path(csv_path)
   if not csv_path.is_file():
     raise FileNotFoundError(f'Keypoint CSV not found: {csv_path}')
@@ -116,16 +115,18 @@ def load_keypoint_csv(csv_path: str | Path, min_points: int = 1) -> list[Keypoin
   with csv_path.open('r', newline='', encoding='utf-8') as handle:
     reader = csv.DictReader(handle)
     validate_header(reader.fieldnames, csv_path)
+    has_depth = header_has_depth(reader.fieldnames)
     for line, row in enumerate(reader, start=2):
-      record = parse_row(row, csv_path, line)
-      if int(np.sum(~np.isnan(record.points[:, 0]))) < min_points:
+      record = parse_row(row, csv_path, line, with_depth=has_depth)
+      present = int(np.sum(~np.isnan(record.points[:, 0])))
+      if present < min_points:
         skipped += 1
         continue
       records.append(record)
   if not records:
     raise KeypointCsvError(f'{csv_path}: no rows with at least {min_points} points')
   if skipped:
-    print(f'Skipped {skipped} rows with fewer than {min_points} points')
+    print(f'Skipped {skipped} rows with fewer than {min_points} usable points')
   return records
 
 
@@ -148,3 +149,8 @@ def resolve_image_path(image_dir: str | Path, image: str) -> Path:
     if candidate.is_file():
       return candidate
   raise FileNotFoundError(f'Image {image!r} not found (looked under {image_dir})')
+
+
+def depth_map_path(depth_maps_dir: str | Path, image: str) -> Path:
+  """``depth_maps_dir / <stem>.npy`` for an ``Image`` column value."""
+  return Path(depth_maps_dir) / f'{Path(image).stem}.npy'

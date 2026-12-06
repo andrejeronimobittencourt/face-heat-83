@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Distill a smaller student hourglass from a trained teacher (resumes automatically).
-
-Two phases, each with a fresh optimizer and LR schedule:
-
-1. ``pretrain``: student on labels only (``--pretrain-epochs``, 0 to skip).
-2. ``distill``: ``alpha * MSE(student, labels) + (1 - alpha) * MSE(student, teacher)``.
-
-Validation loss is the student's label MSE in both phases, so the best
-checkpoint is tracked across them.
-"""
+"""Distill a smaller student hourglass from a trained teacher."""
 
 import argparse
 from pathlib import Path
