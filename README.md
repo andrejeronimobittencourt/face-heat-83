@@ -4,7 +4,7 @@ Heatmap-based **83-point facial landmark** detection with a stacked hourglass ne
 
 ![Inference example](assets/demo.png)
 
-*Demo based on [Angelina Jolie (48462664366) (cropped)](https://commons.wikimedia.org/wiki/File:Angelina_Jolie_(48462664366)_(cropped).jpg) by Gage Skidmore from Peoria, AZ, United States of America ([CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0), via Wikimedia Commons). Modified: model landmarks and heatmap overlay, predicted on a square face crop and mapped back onto the full image. `assets/demo.png` is licensed under [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0).*
+*Demo based on [Angelina Jolie (48462664366) (cropped)](https://commons.wikimedia.org/wiki/File:Angelina_Jolie_(48462664366)_(cropped).jpg) by Gage Skidmore from Peoria, AZ, United States of America ([CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0), via Wikimedia Commons). Modified: model landmarks, heatmap overlay, and depth overlay, predicted on a square face crop and mapped back onto the full image. `assets/demo.png` is licensed under [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0).*
 
 ## Install
 
